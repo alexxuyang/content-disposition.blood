@@ -9,7 +9,7 @@
 在现有 Blood 项目目录中安装指定版本。包名和命名空间均为 `disposition`。
 
 ```sh
-blood pkg add github:alexxuyang/content-disposition.blood@v0.2.0
+blood pkg add github:alexxuyang/content-disposition.blood@v0.2.0 --name disposition
 ```
 
 把下面的测试保存到项目源码目录，运行 `blood test`。传给解析器的值不包含字段名前缀。

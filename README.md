@@ -9,7 +9,7 @@ Generate and parse HTTP `Content-Disposition` values in pure [Blood](https://git
 From an existing Blood project, add the tagged release. The package and namespace are both `disposition`.
 
 ```sh
-blood pkg add github:alexxuyang/content-disposition.blood@v0.2.0
+blood pkg add github:alexxuyang/content-disposition.blood@v0.2.0 --name disposition
 ```
 
 Save this test in your source directory and run `blood test`. Use the returned value without the header name.
