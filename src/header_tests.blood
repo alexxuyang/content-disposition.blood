@@ -1,0 +1,131 @@
+namespace disposition
+
+test "create without a filename and with an empty filename" {
+    assert create()? == "attachment"
+    assert create(.Some(""))? == "attachment; filename=\"\""
+    assert create(.None, CreateOptions { kind: "X-Save" })? == "X-Save"
+    assert (try create(.None, CreateOptions { kind: "bad;type" })).is_err()
+}
+
+test "create keeps paths as metadata, strict attachment rejects them" {
+    assert create(.Some("a/b"))? == "attachment; filename=\"a/b\""
+    assert create(.Some("c:\\a"))? == "attachment; filename=\"c:\\\\a\""
+    assert (try attachment("a/b")).is_err()
+}
+
+test "only percent followed by two hex digits triggers an extended name" {
+    assert create(.Some("100%.csv"))? == "attachment; filename=100%.csv"
+    assert create(.Some("x%2f"))? == "attachment; filename=x%2f; filename*=UTF-8''x%252f"
+}
+
+test "fallback modes and UTF-16 replacement count" {
+    assert create(.Some("🎵.mp3"))? == "attachment; filename=\"??.mp3\"; filename*=UTF-8''%F0%9F%8E%B5.mp3"
+    let opts = CreateOptions { kind: "inline", fallback: .Disabled }
+    assert create(.Some("é"), opts)? == "inline; filename*=UTF-8''%C3%A9"
+    assert create(.Some("x"), opts)? == "inline; filename=x"
+    assert create(.Some("x"), CreateOptions { fallback: .Custom("y") })? == "attachment; filename=y; filename*=UTF-8''x"
+    assert (try create(.Some("x"), CreateOptions { fallback: .Custom("é") })).is_err()
+}
+
+test "extension codec punctuation" {
+    let name = "A! #$%&'()*+~"
+    let encoded = encode_extended(name)
+    assert encoded == "UTF-8''A!%20%23%24%25%26%27%28%29%2A%2B~"
+    assert (decode_extended(encoded) ?? "") == name
+    assert (decode_extended("utf8'fr'%C3%A9+") ?? "") == "é+"
+}
+
+test "all Latin-1 bytes including NUL and C1 controls" {
+    for n in 0..256u64 {
+        let encoded = "ISO-8859-1'en'%"
+        let high = std.enc.hex_digit_lower(n / 16)
+        let low = std.enc.hex_digit_upper(n % 16)
+        if high < 128 && low < 128 {
+            encoded.push_byte(high)
+            encoded.push_byte(low)
+        }
+        assert (decode_extended(encoded) ?? "") == std.text.from_scalar(n.to_u32())
+    }
+}
+
+test "unsupported charsets and bad escapes stay raw in tolerant parsing" {
+    for v in ["bad", "UTF-8''%FF", "ISO-8859-1''%G0", "UTF-8''%", "UTF-16''a"] {
+        assert decode_extended(v).is_none()
+        let h = parse_header("attachment; filename=f; filename*=${v}")
+        assert h.parameters.get("filename")? == "f"
+        assert h.parameters.get("filename*")? == v
+    }
+}
+
+test "generic parameters keep insertion order and quote Latin-1" {
+    let h = Header { kind: "attachment" }
+    h.parameters.insert("z", "café")
+    h.parameters.insert("a", "文件")
+    assert format(h)? == "attachment; z=\"café\"; a*=UTF-8''%E6%96%87%E4%BB%B6"
+    assert (try format(h, Options { extended: false })).is_err()
+    let parsed = parse_header(format(h)?)
+    assert parsed.parameters.get("a")? == "文件"
+}
+
+test "reject invalid keys and double extension encoding" {
+    for key in ["", "x;", "bad name", "x*"] {
+        let h = Header { kind: "inline" }
+        h.parameters.insert(key.clone(), "🎵")
+        assert (try format(h)).is_err()
+    }
+}
+
+test "duplicate recovery and extended precedence" {
+    let h = parse_header(" ATTACHMENT ; X=1; x=2; x*=UTF-8''3; X*=UTF-8''4; bare; y=\"cut")
+    assert h.kind == "attachment"
+    assert h.parameters.len() == 1
+    assert h.parameters.get("x")? == "3"
+    assert (try parse("inline; x=1; x=2")).is_err()
+}
+
+test "disabled extended decoding and quoted asterisk keys" {
+    let raw = "inline; a*=UTF-8''%21; b*=\"UTF-8''%21\""
+    assert parse_header(raw, Options { extended: false }).parameters.get("a*")? == "UTF-8''%21"
+    assert parse_header(raw).parameters.get("b*")? == "UTF-8''%21"
+}
+
+test "multipart form fields escape quotes and newlines but preserve backslashes" {
+    let opts = Options { multipart: true }
+    let h = Header { kind: "form-data" }
+    h.parameters.insert("name", "file")
+    h.parameters.insert("filename", "中\\x\"\r\n")
+    let wire = format(h, opts)?
+    assert wire == "form-data; name=\"file\"; filename=\"中\\x%22%0D%0A\""
+    assert parse_header(wire, opts).parameters.get("filename")? == "中\\x\"\r\n"
+}
+
+test "optimized scanner preserves mixed quoting, duplicate recovery and key order" {
+    let h = parse_header(" \tInLiNe \t; filename=\"a;b\"junk; FILENAME=lost; Weird=\"a\\\"b\"; x=尾 ")
+    assert h.kind == "inline"
+    assert h.parameters.len() == 3
+    assert h.parameters.key_at(0)? == "filename"
+    assert h.parameters.get("filename")? == "a;b"
+    assert h.parameters.get("weird")? == "a\"b"
+    assert h.parameters.get("x")? == "尾"
+}
+
+test "escaped and unescaped form fields can share a header" {
+    let h = parse_header("form-data; name=\"a\\b\"; filename=\"%22a%22%0d%0A%25\"; x=\"\"", Options { multipart: true })
+    assert h.parameters.get("name")? == "a\\b"
+    assert h.parameters.get("filename")? == "\"a\"\r\n%25"
+    assert h.parameters.get("x")? == ""
+}
+
+test "long UTF-8 spans between dense Latin-1 escapes" {
+    let text = std.text.repeat("中", 128)
+    let payload = "ISO-8859-1''%A3%F1${text}%FF${text}"
+    assert (decode_extended(payload) ?? "") == "£ñ${text}ÿ${text}"
+}
+
+test "direct filename builder agrees with general formatter for ASCII" {
+    for filename in ["", "regular.txt", "x; y", "a\\b", "\"quoted\"", "100%"] {
+        let h = Header { kind: "inline" }
+        h.parameters.insert("filename", filename.clone())
+        assert create(.Some(filename.clone()), CreateOptions { kind: "inline" })? == format(h)?
+    }
+}

@@ -1,0 +1,69 @@
+namespace speed
+
+struct Input {
+    op: str
+    value: str
+    multipart: bool = false
+}
+
+// Materialize the last result, including the parsed parameter map, in both runtimes.
+struct Sink {
+    text: str = ""
+    header: disposition.Header = disposition.Header { kind: "" }
+}
+
+fn batch(input: Input, h: disposition.Header, mut sink: Sink, count: u64) -> u64 {
+    let opts = disposition.Options { multipart: input.multipart }
+    let name: Option<str> = if input.op == "empty" { .None } else { .Some(input.value.clone()) }
+    let start = std.perf.now_ns()
+    match input.op {
+        "parse" => {
+            for i in 0..count { sink.header = disposition.parse_header(input.value, opts) }
+        },
+        "format" => {
+            for i in 0..count { sink.text = disposition.format(h, opts) ?? "ERROR" }
+        },
+        "encode" => {
+            for i in 0..count { sink.text = disposition.encode_extended(input.value) }
+        },
+        "decode" => {
+            for i in 0..count { sink.text = disposition.decode_extended(input.value) ?? "INVALID" }
+        },
+        _ => {
+            for i in 0..count { sink.text = disposition.create(name) ?? "ERROR" }
+        },
+    }
+    std.perf.now_ns() - start
+}
+
+fn run(index: u64, input: Input) needs { std.sys.Stdio } {
+    let h = disposition.Header { kind: "attachment" }
+    h.parameters.insert("filename", input.value.clone())
+    let sink = Sink {}
+    let _ = batch(input, h, mut sink, 1)
+    if input.op == "parse" {
+        sink.text = sink.header.kind.clone()
+        for (key, value) in sink.header.parameters.entries() {
+            sink.text.push("|")
+            sink.text.push(key)
+            sink.text.push("=")
+            sink.text.push(value)
+        }
+    }
+    let check = std.enc.hex_str(sink.text)
+    std.sys.Stdio.eprintln("check $index $check")
+    let n: u64 = 128
+    while batch(input, h, mut sink, n) < 12000000 && n < 16777216 { n *= 2 }
+    for j in 0..7u64 {
+        let elapsed = batch(input, h, mut sink, n)
+        let used = sink.text.len + sink.header.parameters.len()
+        std.sys.Stdio.eprintln("time $index $n $elapsed $used")
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        // CASES
+        0u8
+    }
+}

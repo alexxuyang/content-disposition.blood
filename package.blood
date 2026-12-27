@@ -1,0 +1,7 @@
+/// Content-Disposition values for HTTP responses and multipart forms.
+Package {
+    name: "disposition"
+    version: "0.2.0"
+    src: "src"
+    caps: []
+}

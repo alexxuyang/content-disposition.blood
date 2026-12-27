@@ -1,0 +1,303 @@
+/// Generic Content-Disposition API compatible with jshttp/content-disposition 3.1.
+namespace disposition
+
+pub struct Header {
+    pub kind: str
+    pub parameters: std.OrderedMap<str, str> = std.OrderedMap.new()
+}
+
+@derive(Copy)
+pub struct Options {
+    pub extended: bool = true
+    pub multipart: bool = false
+}
+
+pub enum Fallback {
+    Auto
+    Disabled
+    Custom(str)
+}
+
+pub struct CreateOptions {
+    pub kind: str = "attachment"
+    pub fallback: Fallback = .Auto
+}
+
+priv fn valid_token(text: str) -> bool {
+    if text.len == 0 { return false }
+    let b: [u8] = text
+    for c in b { if !token_byte(c) { return false } }
+    true
+}
+
+/// Encode a UTF-8 extended parameter, including the charset prefix.
+pub fn encode_extended(value: str) -> str {
+    let out = "UTF-8''"
+    std.enc.push_percent(mut out, value, .Component)
+    out.replace("%21", "!")
+}
+
+priv fn latin1(payload: str) -> str fails { std.Malformed } {
+    let b: [u8] = payload
+    let start: u64 = 0
+    let out = ""
+    while start < b.len {
+        let i = if b[start] == '%' { start } else { std.bytes.find_byte(b, start, b.len, '%') }
+        if i == b.len { break }
+        if i + 2 >= b.len { fail std.Malformed { at: i } }
+        let hi = std.enc.HEX_VALUES[b[i + 1].to_u64()]
+        let lo = std.enc.HEX_VALUES[b[i + 2].to_u64()]
+        if hi > 15 || lo > 15 { fail std.Malformed { at: i } }
+        if i > start { out.push(payload[start..i]) }
+        out.push_scalar(hi.to_u32() * 16 + lo.to_u32())
+        start = i + 3
+    }
+    out.push(payload[start..payload.len])
+    move out
+}
+
+/// Unsupported encodings and invalid percent sequences yield None.
+pub fn decode_extended(value: str) -> Option<str> {
+    let b: [u8] = value
+    let end = std.bytes.find_byte(b, 0, b.len, 39)
+    if end == b.len { return .None }
+    let lang = std.bytes.find_byte(b, end + 1, b.len, 39)
+    if lang == b.len { return .None }
+    let charset = value[0..end]
+    let payload = value[lang+1..value.len]
+    if std.text.eq_ignore_ascii_case(charset, "iso-8859-1") {
+        return match try latin1(payload) {
+            .Ok(s) => .Some(move s),
+            .Err(_) => .None,
+        }
+    }
+    if !std.text.eq_ignore_ascii_case(charset, "utf-8") && !std.text.eq_ignore_ascii_case(charset, "utf8") { return .None }
+    let out = ""
+    if (try std.enc.push_percent_decode(mut out, payload)).is_err() { return .None }
+    .Some(move out)
+}
+
+priv fn can_quote(s: str) -> bool {
+    let b: [u8] = s
+    for c in b {
+        // UTF-8 sequences for U+0080..U+00FF begin with C2 or C3.
+        if c < 32 || c == 127 || c > 195 { return false }
+    }
+    true
+}
+
+/// Serialize parameters in insertion order. Multipart uses browser form escaping.
+pub fn format(header: Header, options: Options = Options {}) -> str fails { std.Malformed } {
+    if !valid_token(header.kind) { fail std.Malformed { at: 0 } }
+    let out = header.kind.clone()
+    header.parameters.for_each { key, value =>
+        if !valid_token(key) { fail std.Malformed { at: out.len } }
+        out.push("; ")
+        out.push(key)
+        if options.multipart {
+            out.push("=\"")
+            out.push(value.replace("\"", "%22").replace("\r", "%0D").replace("\n", "%0A"))
+            out.push("\"")
+        } else if valid_token(value) {
+            out.push("=")
+            out.push(value)
+        } else if can_quote(value) {
+            out.push("=\"")
+            out.push(value.replace("\\", "\\\\").replace("\"", "\\\""))
+            out.push("\"")
+        } else {
+            if !options.extended || key.ends_with("*") { fail std.Malformed { at: out.len } }
+            out.push("*=")
+            out.push(encode_extended(value))
+        }
+    }
+    move out
+}
+
+priv fn automatic_name(name: str) -> str {
+    let b: [u8] = name
+    let out = ""
+    for c in b {
+        if c >= 32 && c < 127 { out.push_byte(c) }
+        else if c < 128 || c >= 192 {
+            // npm replaces each UTF-16 code unit, including both halves of a pair.
+            out.push(if c >= 240 { "??" } else { "?" })
+        }
+    }
+    move out
+}
+
+priv fn has_escape(name: str) -> bool {
+    let b: [u8] = name
+    for i in 0..b.len {
+        if b[i] == '%' && i + 2 < b.len && std.enc.HEX_VALUES[b[i+1].to_u64()] < 16
+            && std.enc.HEX_VALUES[b[i+2].to_u64()] < 16 { return true }
+    }
+    false
+}
+
+/// Like npm create(). Unlike attachment(), this preserves path components.
+pub fn create(filename: Option<str> = .None, options: CreateOptions = CreateOptions {}) -> str fails { std.Malformed } {
+    let kind = if options.kind == "" { "attachment" } else { options.kind.clone() }
+    if kind != "attachment" && !valid_token(kind) { fail std.Malformed { at: 0 } }
+    let .Some(name) = filename else { return move kind }
+    // create has only two possible parameters, always in this order.
+    let out = std.text.with_capacity(kind.len + 13 + name.len)
+    out.push(kind)
+    let extended = false
+    match options.fallback {
+        .Custom(fallback) => {
+            if !printable(fallback) { fail std.Malformed { at: 0 } }
+            append_name(mut out, fallback)
+            extended = fallback != name
+        },
+        .Auto => {
+            if printable(name) {
+                append_name(mut out, name)
+                extended = has_escape(name)
+            } else {
+                append_name(mut out, automatic_name(name))
+                extended = true
+            }
+        },
+        .Disabled => {
+            extended = !printable(name) || has_escape(name)
+            if !extended { append_name(mut out, name) }
+        },
+    }
+    if extended {
+        out.push("; filename*=")
+        out.push(encode_extended(name))
+    }
+    move out
+}
+
+priv fn printable(text: str) -> bool {
+    let b: [u8] = text
+    for c in b { if c < 32 || c >= 127 { return false } }
+    true
+}
+
+priv fn append_name(mut out: str, name: str) {
+    if valid_token(name) {
+        out.push("; filename=")
+        out.push(name)
+    } else {
+        out.push("; filename=\"")
+        out.push(name.replace("\\", "\\\\").replace("\"", "\\\""))
+        out.push("\"")
+    }
+}
+
+priv fn lower_name(s: str, start: u64, end: u64) -> str {
+    let text = trimmed(s, start, end)
+    let b: [u8] = text
+    for c in b {
+        if c >= 128 || (c >= 'A' && c <= 'Z') { return std.text.lower(text) }
+    }
+    move text
+}
+
+priv fn trimmed(s: str, start: u64, end: u64) -> str {
+    let b: [u8] = s
+    let stop = end
+    while stop > start && (b[stop-1] == 32 || b[stop-1] == 9) { stop -= 1 }
+    s[start..stop].clone()
+}
+
+priv fn read_quoted(s: str, mut i: u64, multipart: bool) -> Option<str> {
+    let b: [u8] = s
+    i += 1
+    let start = i
+    let out = ""
+    while i < b.len {
+        if b[i] == '"' {
+            out.push(s[start..i])
+            i += 1
+            return .Some(move out)
+        }
+        if multipart && b[i] == '%' && i+2 < b.len {
+            let last = std.text.ascii_lower(b[i+2])
+            let escape = if b[i+1] == '2' && last == '2' { "\"" }
+                else if b[i+1] == '0' && last == 'd' { "\r" }
+                else if b[i+1] == '0' && last == 'a' { "\n" }
+                else { "" }
+            if escape != "" {
+                out.push(s[start..i])
+                out.push(escape)
+                i += 3
+                start = i
+                continue
+            }
+        }
+        if !multipart && b[i] == 92 && i + 1 < b.len {
+            out.push(s[start..i])
+            i += 1
+            start = i
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Tolerant npm-style parser. Retains arbitrary parameters, even malformed extended values.
+/// Use parse() instead for strict validation of suggested filenames.
+pub fn parse_header(value: str, options: Options = Options {}) -> Header {
+    let b: [u8] = value
+    let i: u64 = 0
+    spaces(b, mut i)
+    let first = i
+    i = std.bytes.find_byte(b, first, b.len, ';')
+    let kind = if std.text.eq_ignore_ascii_case(value[first..i], "attachment") { "attachment" }
+        else if std.text.eq_ignore_ascii_case(value[first..i], "inline") { "inline" }
+        else { lower_name(value, first, i) }
+    if i == b.len { return Header { kind: move kind } }
+    let header = Header { kind: move kind, parameters: std.OrderedMap.with_capacity(1) }
+    let seen: Set<str> = Set.new()
+    while i < b.len {
+        i += 1
+        spaces(b, mut i)
+        let start = i
+        i = std.bytes.find_byte2(b, start, b.len, '=', ';')
+        if i == b.len || b[i] != '=' { continue }
+        let key = if std.text.eq_ignore_ascii_case(value[start..i], "filename") { "filename" }
+            else { lower_name(value, start, i) }
+        i += 1
+        spaces(b, mut i)
+        // Plain keys already live in the output. Only starred keys can be
+        // normalized to a different key and need separate duplicate tracking.
+        let starred = options.extended && key.ends_with("*")
+        let fresh = !starred || seen.insert(key.clone())
+        if i < b.len && b[i] == '"' {
+            // A contiguous quoted string needs no scratch buffer or unescaping.
+            let stop = std.bytes.find_byte2(b, i+1, b.len, '"', if options.multipart { 37 } else { 92 })
+            if stop < b.len && b[stop] == '"' {
+                if fresh && (header.parameters.is_empty() || !header.parameters.contains(key)) {
+                    header.parameters.insert(move key, value[i+1..stop].clone())
+                }
+                i = std.bytes.find_byte(b, stop+1, b.len, ';')
+                continue
+            }
+            let decoded = read_quoted(value, mut i, options.multipart)
+            if decoded is .Some(text) {
+                if fresh && !header.parameters.contains(key) {
+                    header.parameters.insert(move key, text.clone())
+                }
+            }
+            while i < b.len && b[i] != ';' { i += 1 }
+            continue
+        }
+        let pos = i
+        i = std.bytes.find_byte(b, i, b.len, 59)
+        if !fresh { continue }
+        let raw = trimmed(value, pos, i)
+        if starred {
+            if decode_extended(raw) is .Some(text) {
+                header.parameters.insert(key[0..key.len-1].clone(), text.clone())
+                continue
+            }
+        }
+        if header.parameters.is_empty() || !header.parameters.contains(key) { header.parameters.insert(move key, move raw) }
+    }
+    move header
+}

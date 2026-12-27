@@ -1,0 +1,61 @@
+namespace disposition
+
+priv fn unpack(s: str) -> Vec<str> fails { std.Malformed } {
+    let fields: Vec<str> = Vec.new()
+    for field in s.split(".") {
+        let bytes = std.enc.hex_decode_vec(field[1..field.len])?
+        fields.push(std.text.from_utf8_slice(bytes.view_of())?)
+    }
+    move fields
+}
+
+priv fn verify_string(move result: Result<str, std.Malformed>, expected: Vec<str>) {
+    match result {
+        .Err(_) => { assert expected[0] == "error" },
+        .Ok(s) => {
+            assert expected[0] == "ok"
+            assert s == expected[1]
+        },
+    }
+}
+
+priv fn replay(chunk: str) fails { std.Malformed } {
+    for row in chunk.split(";") {
+        let parts = row.split("=")
+        let a = unpack(parts[0])?
+        let e = unpack(parts[1])?
+        if a[0] == "create" {
+            let name: Option<str> = if a[1] == "true" { .Some(a[2].clone()) } else { .None }
+            let fallback: Fallback = match a[4] {
+                "custom" => .Custom(a[5].clone()),
+                "off" => .Disabled,
+                _ => .Auto,
+            }
+            verify_string(try create(name, CreateOptions { kind: a[3].clone(), fallback: move fallback }), e)
+        } else if a[0] == "format" {
+            let h = Header { kind: a[3].clone() }
+            let i: u64 = 4
+            while i < a.len() {
+                h.parameters.insert(a[i].clone(), a[i+1].clone())
+                i += 2
+            }
+            verify_string(try format(h, Options { multipart: a[1]=="true", extended: a[2]=="true" }), e)
+        } else if a[0] == "parse" {
+            let got = parse_header(a[3], Options { multipart: a[1]=="true", extended: a[2]=="true" })
+            assert got.kind == e[1]
+            assert 2 + 2 * got.parameters.len() == e.len()
+            let j: u64 = 2
+            while j < e.len() {
+                assert got.parameters.contains(e[j])
+                assert (got.parameters.get_cloned(e[j]) ?? "") == e[j+1]
+                j += 2
+            }
+        } else if a[0] == "decodeExtended" {
+            let got = decode_extended(a[1])
+            assert got.is_none() == (e[0] == "error")
+            if e[0] == "ok" { assert (got ?? "") == e[1] }
+        } else {
+            assert encode_extended(a[1]) == e[1]
+        }
+    }
+}

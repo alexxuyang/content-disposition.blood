@@ -1,0 +1,63 @@
+namespace disposition
+
+test "ASCII attachment" {
+    let h = attachment("report.pdf")?
+    assert h == "attachment; filename=\"report.pdf\""
+    assert parse(h)?.kind == "attachment"
+    assert (parse(h)?.filename ?? "") == "report.pdf"
+}
+
+test "UTF-8 fallback and encoded bytes" {
+    let h = inline_file("报告.pdf")?
+    assert h == "inline; filename=\"__.pdf\"; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf"
+    assert (parse(h)?.filename ?? "") == "报告.pdf"
+}
+
+test "quoted delimiters and escapes" {
+    let h = attachment("a;\"b=.csv")?
+    assert (parse(h)?.filename ?? "") == "a;\"b=.csv"
+}
+
+test "case, whitespace, language tag, plus and precedence" {
+    let h = "  INLINE ; FILENAME* = utf-8'en'a+b%20c ; filename=old.txt; x=\"a;b\" "
+    let d = parse(h)?
+    assert d.kind == "inline"
+    assert (d.filename ?? "") == "a+b c"
+    assert parse("inline")?.filename.is_none()
+}
+
+test "Unicode and percent round trips" {
+    for name in ["🎵.mp3", "日本語.txt", "café 100%.pdf", "تقرير.csv", "a%20b", "O'Brien*中文"] {
+        assert (parse(attachment(name)?)?.filename ?? "") == name
+    }
+}
+
+test "reject bad headers" {
+    for h in ["", "attachment;", "inline; filename=\"oops", "inline; filename=a; FILENAME=b",
+              "inline; filename*=UTF-8''%FF", "inline; filename*=utf-8''bad%2",
+              "inline; filename*=utf-8''a%0D%0Ab", "inline; filename*=UTF-8''..%2Fx",
+              "inline; filename*=utf-8''a%00b", "inline; filename*=latin1''x",
+              "inline; filename=x\r\nX: 1", "inline; filename=\"../x\""] {
+        assert (try parse(h)).is_err()
+    }
+}
+
+test "reject unsafe names" {
+    for name in ["", ".", "..", "a/b", "a\\b", "a\r\nb"] {
+        assert (try attachment(name)).is_err()
+    }
+}
+
+test "explicit ASCII fallback" {
+    let h = attachment_with_fallback("报告.pdf", "report.pdf")?
+    assert h == "attachment; filename=\"report.pdf\"; filename*=UTF-8''%E6%8A%A5%E5%91%8A.pdf"
+    assert (parse(h)?.filename ?? "") == "报告.pdf"
+    assert (try attachment_with_fallback("报告.pdf", "报告")).is_err()
+    assert (try attachment_with_fallback("报告.pdf", "a\nb")).is_err()
+}
+
+test "ordinary filename stays literal; duplicate extension keys fail" {
+    assert (parse("inline; filename=a%20b")?.filename ?? "") == "a%20b"
+    assert (try parse("inline; x=1; X=2")).is_err()
+    assert (try parse("inline; filename*=UTF-8''a; filename=\"../x\"")).is_err()
+}

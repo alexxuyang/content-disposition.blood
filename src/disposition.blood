@@ -1,0 +1,151 @@
+/// HTTP response field values (RFC 6266, UTF-8 profile of RFC 8187).
+namespace disposition
+
+/// The filename is advisory metadata, never a trusted local path.
+pub struct Disposition {
+    pub kind: str
+    pub filename: Option<str>
+}
+
+priv fn check_name(name: str) fails { std.Malformed } {
+    if name == "" || name == "." || name == ".." { fail std.Malformed { at: 0 } }
+    let b: [u8] = name
+    for i in 0..b.len {
+        let c = b[i]
+        if c < 32 || c == 127 || c == '/' || c == 92 { fail std.Malformed { at: i } }
+    }
+}
+
+/// Suggest a file download.
+pub fn attachment(name: str) -> str fails { std.Malformed } { build("attachment", name, name)? }
+
+/// Suggest inline presentation, with a name for Save As.
+pub fn inline_file(name: str) -> str fails { std.Malformed } { build("inline", name, name)? }
+
+/// Use a caller-supplied ASCII fallback for clients without filename* support.
+pub fn attachment_with_fallback(name: str, fallback: str) -> str fails { std.Malformed } {
+    check_name(fallback)?
+    let b: [u8] = fallback
+    for i in 0..b.len {
+        if b[i] >= 128 || b[i] == '%' { fail std.Malformed { at: i } }
+    }
+    build("attachment", name, fallback)?
+}
+
+priv fn build(kind: str, name: str, fallback: str) -> str fails { std.Malformed } {
+    check_name(name)?
+    let out = kind.clone()
+    out.push("; filename=\"")
+    let extended = name != fallback
+    let bytes: [u8] = fallback
+    for i in 0..bytes.len {
+        let c = bytes[i]
+        if c >= 128 {
+            extended = true
+            if c >= 192 { out.push("_") }
+        } else if c == '%' {
+            // Some clients decode percent escapes even in the ordinary parameter.
+            extended = true
+            out.push("_")
+        } else {
+            if c == '"' { out.push("\\") }
+            out.push_byte(c)
+        }
+    }
+    out.push("\"")
+    if extended {
+        out.push("; filename*=UTF-8''")
+        std.enc.push_percent(mut out, name, .Component)
+    }
+    move out
+}
+
+fn token_byte(c: u8) -> bool {
+    std.text.is_ascii_alnum(c) || match c {
+        '!' | '#' | '$' | '%' | '&' | 39 | '*' | '+' | '-' | '.' | '^' | '_' | 96 | '|' | '~' => true,
+        _ => false,
+    }
+}
+
+fn spaces(b: [u8], mut i: u64) {
+    while i < b.len && (b[i] == ' ' || b[i] == 9) { i += 1 }
+}
+
+priv fn token(b: [u8], mut i: u64) -> str fails { std.Malformed } {
+    let start = i
+    while i < b.len && token_byte(b[i]) { i += 1 }
+    if i == start { fail std.Malformed { at: i } }
+    std.text.from_utf8_slice(b[start..i])?
+}
+
+priv fn quoted(b: [u8], mut i: u64) -> str fails { std.Malformed } {
+    i += 1
+    let out = ""
+    while i < b.len {
+        if b[i] == '"' { i += 1; return move out }
+        if b[i] == 92 {
+            i += 1
+            if i == b.len { fail std.Malformed { at: i } }
+        }
+        let c = b[i]
+        if c < 32 || c >= 127 { fail std.Malformed { at: i } }
+        out.push_byte(c)
+        i += 1
+    }
+    fail std.Malformed { at: i }
+}
+
+priv fn extended_name(value: str) -> str fails { std.Malformed } {
+    let b: [u8] = value
+    if !value.ascii_lower_str().starts_with("utf-8'") { fail std.Malformed { at: 0 } }
+    let i: u64 = 6
+    while i < b.len && b[i] != 39 {
+        if !std.text.is_ascii_alnum(b[i]) && b[i] != '-' { fail std.Malformed { at: i } }
+        i += 1
+    }
+    if i == b.len { fail std.Malformed { at: i } }
+    i += 1
+    for j in i..b.len {
+        if b[j] == 39 || b[j] == '*' { fail std.Malformed { at: j } }
+    }
+    let out = ""
+    std.enc.push_percent_decode(mut out, value[i..value.len])?
+    move out
+}
+
+/// Parse one field value. Reject duplicate keys and malformed UTF-8 extended names.
+pub fn parse(value: str) -> Disposition fails { std.Malformed } {
+    let b: [u8] = value
+    let i: u64 = 0
+    spaces(b, mut i)
+    let kind = token(b, mut i)?.ascii_lower_str()
+    let seen: Set<str> = Set.new()
+    let filename: Option<str> = .None
+    let extended = false
+    spaces(b, mut i)
+    while i < b.len {
+        if b[i] != ';' { fail std.Malformed { at: i } }
+        i += 1
+        spaces(b, mut i)
+        let key = token(b, mut i)?.ascii_lower_str()
+        if !seen.insert(key.clone()) { fail std.Malformed { at: i } }
+        spaces(b, mut i)
+        if i == b.len || b[i] != '=' { fail std.Malformed { at: i } }
+        i += 1
+        spaces(b, mut i)
+        let is_quoted = i < b.len && b[i] == '"'
+        if is_quoted && key == "filename*" { fail std.Malformed { at: i } }
+        let raw = if is_quoted { quoted(b, mut i)? } else { token(b, mut i)? }
+        if key == "filename*" {
+            let name = extended_name(raw)?
+            check_name(name)?
+            filename = .Some(move name)
+            extended = true
+        } else if key == "filename" {
+            check_name(raw)?
+            if !extended { filename = .Some(move raw) }
+        }
+        spaces(b, mut i)
+    }
+    Disposition { kind: move kind, filename: move filename }
+}
