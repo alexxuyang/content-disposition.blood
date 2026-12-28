@@ -1,5 +1,7 @@
 # content-disposition.blood
 
+[![CI](https://github.com/alexxuyang/content-disposition.blood/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/alexxuyang/content-disposition.blood/actions/workflows/ci.yml)
+
 English · [简体中文](README.zh-CN.md) · [v0.2.0](https://github.com/alexxuyang/content-disposition.blood/releases/tag/v0.2.0) · [MIT](LICENSE)
 
 Generate and parse HTTP `Content-Disposition` values in pure [Blood](https://github.com/anomalyco/blood). Send a Unicode download name with a readable fallback, read a server's suggested filename, or format a multipart field. No runtime dependencies, FFI or host capabilities.

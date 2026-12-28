@@ -1,5 +1,7 @@
 # content-disposition.blood
 
+[![CI](https://github.com/alexxuyang/content-disposition.blood/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/alexxuyang/content-disposition.blood/actions/workflows/ci.yml)
+
 [English](README.md) · 简体中文 · [v0.2.0](https://github.com/alexxuyang/content-disposition.blood/releases/tag/v0.2.0) · [MIT](LICENSE)
 
 用纯 [Blood](https://github.com/anomalyco/blood) 生成和解析 HTTP `Content-Disposition` 字段值。可为多语言下载文件名提供英文备用名，读取服务器建议的文件名，也可处理 multipart 表单字段。零运行时依赖，无需 FFI 或系统权限。
