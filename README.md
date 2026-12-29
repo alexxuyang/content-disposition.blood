@@ -1,5 +1,7 @@
 # content-disposition.blood
 
+[![BloodPkg](https://bloodpkg.org/badge/alexxuyang/content-disposition.blood.svg)](https://bloodpkg.org/pkg/alexxuyang/content-disposition.blood/)
+
 [![CI](https://github.com/alexxuyang/content-disposition.blood/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/alexxuyang/content-disposition.blood/actions/workflows/ci.yml)
 
 English · [简体中文](README.zh-CN.md) · [v0.2.0](https://github.com/alexxuyang/content-disposition.blood/releases/tag/v0.2.0) · [MIT](LICENSE)
