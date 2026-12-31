@@ -2,6 +2,9 @@ namespace disposition
 
 test "create without a filename and with an empty filename" {
     assert create()? == "attachment"
+    assert create(.None, CreateOptions { kind: "" })? == "attachment"
+    assert create(.Some("a"), CreateOptions { kind: "" })? == "attachment; filename=a"
+    assert create(.None, CreateOptions { kind: "a-long-custom-disposition-type" })? == "a-long-custom-disposition-type"
     assert create(.Some(""))? == "attachment; filename=\"\""
     assert create(.None, CreateOptions { kind: "X-Save" })? == "X-Save"
     assert (try create(.None, CreateOptions { kind: "bad;type" })).is_err()

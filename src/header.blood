@@ -138,9 +138,13 @@ priv fn has_escape(name: str) -> bool {
 
 /// Like npm create(). Unlike attachment(), this preserves path components.
 pub fn create(filename: Option<str> = .None, options: CreateOptions = CreateOptions {}) -> str fails { std.Malformed } {
-    let kind = if options.kind == "" { "attachment" } else { options.kind.clone() }
-    if kind != "attachment" && !valid_token(kind) { fail std.Malformed { at: 0 } }
-    let .Some(name) = filename else { return move kind }
+    let standard = options.kind == "" || options.kind == "attachment"
+    if !standard && !valid_token(options.kind) { fail std.Malformed { at: 0 } }
+    let .Some(name) = filename else {
+        if standard { return "attachment" }
+        return options.kind.clone()
+    }
+    let kind = if standard { "attachment" } else { options.kind }
     // create has only two possible parameters, always in this order.
     let out = std.text.with_capacity(kind.len + 13 + name.len)
     out.push(kind)
