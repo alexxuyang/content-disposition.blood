@@ -6,6 +6,8 @@
 
 用纯 [Blood](https://github.com/anomalyco/blood) 生成和解析 HTTP `Content-Disposition` 字段值。可为多语言下载文件名提供英文备用名，读取服务器建议的文件名，也可处理 multipart 表单字段。零运行时依赖，无需 FFI 或系统权限。
 
+跨平台 CI 和每周性能测试使用 Blood 0.0.28。手动运行 Benchmark 时，勾选 `compare_025` 可在同一台 Linux x64 机器上对照 0.0.25。
+
 ## 快速上手
 
 在现有 Blood 项目目录中安装指定版本。包名和命名空间均为 `disposition`。
@@ -97,7 +99,7 @@ test "generic API" {
 
 ## 测试与复现
 
-克隆仓库后，在根目录使用 Blood 0.0.25 运行原生测试。这些命令无需 Node.js。
+克隆仓库后，在根目录使用 Blood 0.0.28 运行原生测试。这些命令无需 Node.js。
 
 ```sh
 blood check

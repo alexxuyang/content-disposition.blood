@@ -6,6 +6,8 @@ English · [简体中文](README.zh-CN.md) · [v0.2.0](https://github.com/alexxu
 
 Generate and parse HTTP `Content-Disposition` values in pure [Blood](https://github.com/anomalyco/blood). Send a Unicode download name with a readable fallback, read a server's suggested filename, or format a multipart field. No runtime dependencies, FFI or host capabilities.
 
+Cross-platform CI and weekly benchmarks use Blood 0.0.28. Select `compare_025` when running Benchmark manually to compare with 0.0.25 on the same Linux x64 runner.
+
 ## Quick start
 
 From an existing Blood project, add the tagged release. The package and namespace are both `disposition`.
@@ -97,7 +99,7 @@ Apple M1 Max, macOS 27.3 arm64, Blood 0.0.25 Release, Node.js 24.19.0 and npm co
 
 ## Tests and reproduction
 
-From a clone, run the native tests with Blood 0.0.25. No Node installation is needed for these commands.
+From a clone, run the native tests with Blood 0.0.28. No Node installation is needed for these commands.
 
 ```sh
 blood check
